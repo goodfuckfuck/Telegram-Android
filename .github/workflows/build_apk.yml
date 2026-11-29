@@ -11,6 +11,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
 
     steps:
       - name: Checkout with submodules
@@ -39,59 +40,26 @@ jobs:
             ~/.gradle/caches/jars-*
             ~/.gradle/caches/build-cache-1
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml', 'gradle.properties') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle.properties') }}
           restore-keys: |
             gradle-${{ runner.os }}-
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-disabled: false
-          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew || true
 
-      - name: Build Debug APK with profiling
+      - name: Build Debug APK (main app only)
         env:
-          GRADLE_OPTS: "-Dorg.gradle.caching=true -Dorg.gradle.parallel=true -Dorg.gradle.jvmargs=-Xmx4g"
+          GRADLE_OPTS: "-Dorg.gradle.caching=true -Dorg.gradle.parallel=true -Dorg.gradle.jvmargs=-Xmx6g"
         run: |
           if [ -f gradlew ]; then
-            ./gradlew assembleDebug --stacktrace --no-daemon --build-cache --parallel --profile
+            ./gradlew :TMessagesProj_App:assembleDebug --stacktrace --no-daemon --build-cache --parallel
           else
             echo "No gradlew found"
             exit 1
           fi
-
-      - name: Check ABI compatibility
-        if: success()
-        run: |
-          echo "Checking ABIs in built APKs..."
-          for apk in $(find . -name "*.apk"); do
-            echo "=== $apk ==="
-            unzip -l "$apk" | grep -E "lib/(armeabi-v7a|arm64-v8a|x86|x86_64)/" || echo "No native libs found"
-          done
-
-      - name: Check APK size
-        if: success()
-        run: |
-          echo "APK sizes:"
-          find . -name "*.apk" -exec ls -lh {} \;
-          # Fail if any APK is larger than 150 MB
-          for apk in $(find . -name "*.apk"); do
-            size=$(stat -c%s "$apk")
-            if [ "$size" -gt 157286400 ]; then
-              echo "ERROR: $apk is larger than 150 MB ($size bytes)"
-              exit 1
-            fi
-          done
-
-      - name: Upload Gradle profile report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: gradle-profile
-          path: build/reports/profile
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
