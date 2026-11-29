@@ -72,6 +72,20 @@ jobs:
             unzip -l "$apk" | grep -E "lib/(armeabi-v7a|arm64-v8a|x86|x86_64)/" || echo "No native libs found"
           done
 
+      - name: Check APK size
+        if: success()
+        run: |
+          echo "APK sizes:"
+          find . -name "*.apk" -exec ls -lh {} \;
+          # Fail if any APK is larger than 150 MB
+          for apk in $(find . -name "*.apk"); do
+            size=$(stat -c%s "$apk")
+            if [ "$size" -gt 157286400 ]; then
+              echo "ERROR: $apk is larger than 150 MB ($size bytes)"
+              exit 1
+            fi
+          done
+
       - name: Upload Gradle profile report
         if: always()
         uses: actions/upload-artifact@v4
