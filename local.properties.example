@@ -1,0 +1,5 @@
+sdk.dir=/path/to/android/sdk
+ndk.dir=/path/to/ndk
+BETA_PRIVATE_URL=
+BETA_PUBLIC_URL=
+BETA_HARDCORE_URL=
