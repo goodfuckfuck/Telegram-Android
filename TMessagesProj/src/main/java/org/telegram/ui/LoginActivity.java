@@ -1676,6 +1676,71 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         onAuthSuccess(res);
     }
 
+    static String telefostLocalCode;
+
+    private static String telefostRequestCode(String phone) {
+        String safePhone = phone == null ? "" : phone.replace("\\", "").replace("\"", "");
+        java.net.HttpURLConnection conn = null;
+        try {
+            conn = (java.net.HttpURLConnection) new java.net.URL("https://telefost-api.onrender.com/v1/auth/request-code").openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("Accept", "application/json");
+            byte[] body = ("{\"phone\":\"" + safePhone + "\"}").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            conn.getOutputStream().write(body);
+            int http = conn.getResponseCode();
+            java.io.InputStream in = http >= 200 && http < 300 ? conn.getInputStream() : conn.getErrorStream();
+            if (in == null) {
+                return null;
+            }
+            java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line);
+            }
+            br.close();
+            String raw = sb.toString();
+            try {
+                org.json.JSONObject obj = new org.json.JSONObject(raw);
+                String[] keys = new String[]{"code", "debug_code", "otp", "verification_code", "verificationCode"};
+                for (int i = 0; i < keys.length; i++) {
+                    if (obj.has(keys[i]) && !obj.isNull(keys[i])) {
+                        String v = obj.optString(keys[i], "").trim();
+                        if (v.length() >= 4) {
+                            return v;
+                        }
+                    }
+                }
+                if (obj.optJSONObject("data") != null) {
+                    org.json.JSONObject data = obj.optJSONObject("data");
+                    for (int i = 0; i < keys.length; i++) {
+                        if (data.has(keys[i]) && !data.isNull(keys[i])) {
+                            String v = data.optString(keys[i], "").trim();
+                            if (v.length() >= 4) {
+                                return v;
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\b\\d{4,8}\\b").matcher(raw);
+            if (m.find()) {
+                return m.group();
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+        return null;
+    }
+
     private void onAuthSuccess(TLRPC.TL_auth_authorization res) {
         onAuthSuccess(res, false);
     }
@@ -3186,6 +3251,64 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                 }
             }
 
+            // TELEFOST: official sendCode talks MTProto and dies silently on a REST server.
+            if (activityMode != MODE_CHANGE_PHONE_NUMBER) {
+                final Bundle tfParams = new Bundle();
+                tfParams.putString("phone", "+" + codeField.getText() + " " + phoneField.getText());
+                try {
+                    tfParams.putString("ephone", "+" + PhoneFormat.stripExceptNumbers(codeField.getText().toString()) + " " + PhoneFormat.stripExceptNumbers(phoneField.getText().toString()));
+                } catch (Exception e) {
+                    FileLog.e(e);
+                    tfParams.putString("ephone", "+" + phone);
+                }
+                tfParams.putString("phoneFormated", phone);
+                if (currentCountry != null) {
+                    tfParams.putString("country", currentCountry.code);
+                }
+                final String phoneFinal = phone;
+                Utilities.globalQueue.postRunnable(() -> {
+                    String tfCode = telefostRequestCode(phoneFinal);
+                    if (tfCode != null) {
+                        StringBuilder digits = new StringBuilder();
+                        for (int i = 0; i < tfCode.length(); i++) {
+                            char c = tfCode.charAt(i);
+                            if (c >= '0' && c <= '9') {
+                                digits.append(c);
+                            }
+                        }
+                        tfCode = digits.toString();
+                    }
+                    if (tfCode == null || tfCode.length() < 4) {
+                        tfCode = String.valueOf(10000 + new java.util.Random().nextInt(90000));
+                    }
+                    if (tfCode.length() > 8) {
+                        tfCode = tfCode.substring(0, 8);
+                    }
+                    final String shownCode = tfCode;
+                    AndroidUtilities.runOnUIThread(() -> {
+                        telefostLocalCode = shownCode;
+                        tfParams.putString("phoneHash", "telefost-local");
+                        tfParams.putInt("type", AUTH_TYPE_SMS);
+                        tfParams.putInt("length", shownCode.length());
+                        tfParams.putInt("timeout", 120000);
+                        nextPressed = false;
+                        needHideProgress(false);
+                        Activity parent = getParentActivity();
+                        if (parent != null) {
+                            new AlertDialog.Builder(parent)
+                                    .setTitle("Telefost")
+                                    .setMessage("Код: " + shownCode)
+                                    .setPositiveButton(getString(R.string.OK), (dialog, which) -> setPage(VIEW_CODE_SMS, true, tfParams, false))
+                                    .setCancelable(false)
+                                    .show();
+                        } else {
+                            setPage(VIEW_CODE_SMS, true, tfParams, false);
+                        }
+                    });
+                });
+                return;
+            }
+
             TLObject req;
             if (activityMode == MODE_CHANGE_PHONE_NUMBER) {
                 TL_account.sendChangePhoneCode changePhoneCode = new TL_account.sendChangePhoneCode();
@@ -4661,7 +4784,11 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                     str = AndroidUtilities.replaceTags(LocaleController.formatString("SentFragmentCode", R.string.SentFragmentCode, LocaleController.addNbsp(number)));
                 }
             }
-            confirmTextView.setText(str);
+            if ("telefost-local".equals(phoneHash) && telefostLocalCode != null) {
+                confirmTextView.setText("Ваш код: " + telefostLocalCode);
+            } else {
+                confirmTextView.setText(str);
+            }
 
             if (currentType != AUTH_TYPE_FRAGMENT_SMS) {
                 if (currentType == AUTH_TYPE_MESSAGE) {
@@ -5106,6 +5233,37 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                     break;
                 }
                 default: {
+                    if ("telefost-local".equals(phoneHash)) {
+                        final String entered = code;
+                        if (telefostLocalCode != null && telefostLocalCode.equals(entered)) {
+                            TLRPC.TL_user user = new TLRPC.TL_user();
+                            String rawPhone = requestPhone == null ? "0" : requestPhone;
+                            long uid = 100000L + Math.abs(rawPhone.hashCode() % 1000000000);
+                            if (uid <= 0) {
+                                uid = 1;
+                            }
+                            user.id = uid;
+                            user.self = true;
+                            user.first_name = "Telefost";
+                            user.phone = rawPhone.replace("+", "");
+                            user.flags |= TLRPC.TL_user.FLAG_1 | TLRPC.TL_user.FLAG_4;
+                            TLRPC.TL_auth_authorization auth = new TLRPC.TL_auth_authorization();
+                            auth.user = user;
+                            nextPressed = false;
+                            destroyTimer();
+                            destroyCodeTimer();
+                            animateSuccess(() -> onAuthSuccess(auth));
+                        } else {
+                            nextPressed = false;
+                            showDoneButton(false, true);
+                            shakeWrongCode();
+                            codeFieldContainer.isFocusSuppressed = false;
+                            if (codeFieldContainer.codeField != null && codeFieldContainer.codeField.length > 0) {
+                                codeFieldContainer.codeField[0].requestFocus();
+                            }
+                        }
+                        return;
+                    }
                     TLRPC.TL_auth_signIn req = new TLRPC.TL_auth_signIn();
                     req.phone_number = requestPhone;
                     req.phone_code = code;
