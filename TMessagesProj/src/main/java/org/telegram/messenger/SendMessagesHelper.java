@@ -1866,6 +1866,36 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         }
     }
 
+    private void telefostSendLocal(SendMessageParams params) {
+        TLRPC.TL_message message = new TLRPC.TL_message();
+        message.local_id = message.id = getUserConfig().getNewMessageId();
+        message.dialog_id = params.peer;
+        message.out = true;
+        message.unread = false;
+        message.from_id = new TLRPC.TL_peerUser();
+        message.from_id.user_id = getUserConfig().getClientUserId();
+        message.flags |= 256;
+        message.peer_id = getMessagesController().getPeer(params.peer);
+        message.date = getConnectionsManager().getCurrentTime();
+        message.message = params.message;
+        message.send_state = MessageObject.MESSAGE_SEND_STATE_SENT;
+        message.media = new TLRPC.TL_messageMediaEmpty();
+        if (params.entities != null && !params.entities.isEmpty()) {
+            message.entities = params.entities;
+            message.flags |= TLRPC.MESSAGE_FLAG_HAS_ENTITIES;
+        }
+        getUserConfig().saveConfig(false);
+        MessageObject object = new MessageObject(currentAccount, message, true, true);
+        object.wasJustSent = true;
+        ArrayList<TLRPC.Message> messages = new ArrayList<>();
+        messages.add(message);
+        getMessagesStorage().putMessages(messages, false, true, false, 0, 0, 0);
+        ArrayList<MessageObject> objects = new ArrayList<>();
+        objects.add(object);
+        getMessagesController().updateInterfaceWithMessages(params.peer, objects, 0);
+        getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
+    }
+
     /** Creates the chat placeholder; the wallet RPC remains owned by GramWallet. */
     public MessageObject createSendingGramTransfer(TLRPC.User user, String address, long amount,
                                                    String comment, boolean commentEncrypted, boolean commentEncryptedPreparing, long randomId) {
@@ -4439,6 +4469,16 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     }
 
     public void sendMessage(SendMessageParams sendMessageParams) {
+        if (sendMessageParams != null
+                && sendMessageParams.message != null
+                && sendMessageParams.peer != 0
+                && sendMessageParams.photo == null
+                && sendMessageParams.document == null
+                && sendMessageParams.path == null
+                && ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", 0).getBoolean("telefost_local", false)) {
+            telefostSendLocal(sendMessageParams);
+            return;
+        }
         final SendMessageChatArguments sendMessageChatArguments = sendMessageParams.sendMessageChatArguments != null ?
                 sendMessageParams.sendMessageChatArguments : SendMessageChatArguments.EMPTY;
         String message = sendMessageParams.message;
