@@ -3149,65 +3149,6 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                 phoneNumberConfirmView.dismiss();
             }
 
-            // TELEFOST: show the code as soon as the number is confirmed.
-            if (activityMode != MODE_CHANGE_PHONE_NUMBER) {
-                String phone = PhoneFormat.stripExceptNumbers("" + codeField.getText() + phoneField.getText());
-
-                final Bundle tfParams = new Bundle();
-                tfParams.putString("phone", "+" + codeField.getText() + " " + phoneField.getText());
-                try {
-                    tfParams.putString("ephone", "+" + PhoneFormat.stripExceptNumbers(codeField.getText().toString()) + " " + PhoneFormat.stripExceptNumbers(phoneField.getText().toString()));
-                } catch (Exception e) {
-                    FileLog.e(e);
-                    tfParams.putString("ephone", "+" + phone);
-                }
-                tfParams.putString("phoneFormated", phone);
-                if (currentCountry != null) {
-                    tfParams.putString("country", currentCountry.code);
-                }
-                final String phoneFinal = phone;
-                Utilities.globalQueue.postRunnable(() -> {
-                    String tfCode = telefostRequestCode(phoneFinal);
-                    if (tfCode != null) {
-                        StringBuilder digits = new StringBuilder();
-                        for (int i = 0; i < tfCode.length(); i++) {
-                            char c = tfCode.charAt(i);
-                            if (c >= '0' && c <= '9') {
-                                digits.append(c);
-                            }
-                        }
-                        tfCode = digits.toString();
-                    }
-                    if (tfCode == null || tfCode.length() < 4) {
-                        tfCode = String.valueOf(10000 + new java.util.Random().nextInt(90000));
-                    }
-                    if (tfCode.length() > 8) {
-                        tfCode = tfCode.substring(0, 8);
-                    }
-                    final String shownCode = tfCode;
-                    AndroidUtilities.runOnUIThread(() -> {
-                        telefostLocalCode = shownCode;
-                        tfParams.putString("phoneHash", "telefost-local");
-                        tfParams.putInt("type", AUTH_TYPE_SMS);
-                        tfParams.putInt("length", shownCode.length());
-                        tfParams.putInt("timeout", 120000);
-                        nextPressed = false;
-                        needHideProgress(false);
-                        Activity parent = getParentActivity();
-                        if (parent != null) {
-                            new AlertDialog.Builder(parent)
-                                    .setTitle("Telefost")
-                                    .setMessage("Код: " + shownCode)
-                                    .setPositiveButton(getString(R.string.OK), (dialog, which) -> setPage(VIEW_CODE_SMS, true, tfParams, false))
-                                    .show();
-                        } else {
-                            setPage(VIEW_CODE_SMS, true, tfParams, false);
-                        }
-                    });
-                });
-                return;
-            }
-
             boolean simcardAvailable = AndroidUtilities.isSimAvailable();
             boolean allowCall = true;
             boolean allowCancelCall = true;

@@ -11815,9 +11815,6 @@ public class MessagesController extends BaseController implements NotificationCe
         if (BuildVars.LOGS_ENABLED && loaderLogger == null && mode == 0) {
             loaderLogger = new Timer("MessageLoaderLogger dialogId=" + dialogId + " index=" + loadIndex + " count=" + count);
         }
-        if (!fromCache && (ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", 0).getBoolean("telefost_local", false) || getUserConfig().isClientActivated())) {
-            fromCache = true;
-        }
         if ((threadMessageId == 0 || isTopic || mode == ChatActivity.MODE_SUGGESTIONS || mode == ChatActivity.MODE_SAVED || mode == ChatActivity.MODE_QUICK_REPLIES || mode == ChatActivity.MODE_WELCOME_MESSAGES) && mode != ChatActivity.MODE_PINNED && (fromCache || DialogObject.isEncryptedDialog(dialogId))) {
             getMessagesStorage().getMessages(dialogId, mergeDialogId, loadInfo, count, max_id, offset_date, minDate, classGuid, load_type, mode, threadMessageId, loadIndex, processMessages, isTopic, loaderLogger);
         } else {
@@ -12764,35 +12761,6 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void loadDialogs(final int folderId, int offset, int count, boolean fromCache, Runnable onEmptyCallback) {
-        if (!fromCache && (ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", 0).getBoolean("telefost_local", false) || getUserConfig().isClientActivated())) {
-            dialogsEndReached.put(folderId, true);
-            serverDialogsEndReached.put(folderId, true);
-            loadingDialogs.put(folderId, false);
-            if (folderId == 0) {
-                TLRPC.User self = getUserConfig().getCurrentUser();
-                if (self != null && dialogs_dict.get(self.id) == null) {
-                    TLRPC.TL_dialog dialog = new TLRPC.TL_dialog();
-                    dialog.id = self.id;
-                    dialog.peer = new TLRPC.TL_peerUser();
-                    dialog.peer.user_id = self.id;
-                    dialog.notify_settings = new TLRPC.TL_peerNotifySettings();
-                    dialogs_dict.put(dialog.id, dialog);
-                    ArrayList<TLRPC.Dialog> list = dialogsByFolder.get(0);
-                    if (list == null) {
-                        list = new ArrayList<>();
-                        dialogsByFolder.put(0, list);
-                    }
-                    list.add(0, dialog);
-                }
-            }
-            try {
-                getConnectionsManager().setIsUpdating(false);
-                ConnectionsManager.onConnectionStateChanged(ConnectionsManager.ConnectionStateConnected, currentAccount);
-            } catch (Throwable ignored) {
-            }
-            getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
-            return;
-        }
         if (loadingDialogs.get(folderId) || resetingDialogs) {
             return;
         }

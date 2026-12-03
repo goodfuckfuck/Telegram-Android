@@ -113,6 +113,9 @@
         tools:replace="android:supportsRtl"
         android:usesCleartextTraffic="true"
         android:enableOnBackInvokedCallback="true"
+        android:label="@string/AppName"
+        android:icon="@drawable/telefost_avatar"
+        android:roundIcon="@drawable/telefost_avatar"
     >
         <!-- usesCleartextTraffic for browser supporting opening http:// links -->
 
@@ -120,6 +123,9 @@
             android:enabled="true"
             android:name="org.telegram.messenger.DefaultIcon"
             android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="@string/AppName"
+            android:icon="@drawable/telefost_avatar"
+            android:roundIcon="@drawable/telefost_avatar"
             android:exported="true">
 
             <intent-filter>
