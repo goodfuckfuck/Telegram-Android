@@ -1681,7 +1681,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
     private void telefostMarkReady() {
         try {
             ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE)
-                    .edit().putBoolean("telefost_local", true).apply();
+                    .edit().putBoolean("telefost_local", true).commit();
             MessagesController.getInstance(currentAccount).putDialogsEndReachedAfterRegistration();
             ConnectionsManager.getInstance(currentAccount).setIsUpdating(false);
             ConnectionsManager.onConnectionStateChanged(ConnectionsManager.ConnectionStateConnected, currentAccount);
@@ -1700,8 +1700,16 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         } catch (Throwable ignored) {
         }
         try {
-            UserConfig.getInstance(currentAccount).setCurrentUser(res.user);
-            UserConfig.getInstance(currentAccount).saveConfig(true);
+            UserConfig cfg = UserConfig.getInstance(currentAccount);
+            if (!cfg.isConfigLoaded()) {
+                cfg.loadConfig();
+            }
+            cfg.setCurrentUser(res.user);
+            SerializedData data = new SerializedData();
+            res.user.serializeToStream(data);
+            cfg.getPreferences().edit().putString("user", Base64.encodeToString(data.toByteArray(), Base64.DEFAULT)).commit();
+            data.cleanup();
+            cfg.saveConfig(true);
             MessagesController.getInstance(currentAccount).putUser(res.user, true);
             telefostMarkReady();
         } catch (Throwable e) {
@@ -8780,13 +8788,17 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             phoneHash = params.getString("phoneHash");
             fromFirebasePhoneNumberVerification = params.getBoolean("fromFirebasePhoneNumberVerification");
             currentParams = params;
+            if ("telefost-local".equals(phoneHash) && lastNameOutlineView != null) {
+                String lastLabel = getString(R.string.LastName);
+                if (!lastLabel.toLowerCase().contains("необяз") && !lastLabel.toLowerCase().contains("optional")) {
+                    lastLabel = lastLabel + (lastLabel.matches(".*[А-Яа-яЁё].*") ? " (необязательно)" : " (optional)");
+                }
+                lastNameOutlineView.setText(lastLabel);
+            }
         }
 
         @Override
         public void onNextPressed(String code) {
-            if (nextPressed) {
-                return;
-            }
             if ("telefost-local".equals(phoneHash)) {
                 if (firstNameField.length() == 0) {
                     onFieldError(firstNameOutlineView, true);

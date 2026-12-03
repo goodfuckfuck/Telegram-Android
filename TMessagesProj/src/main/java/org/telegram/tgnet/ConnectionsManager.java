@@ -862,7 +862,11 @@ public class ConnectionsManager extends BaseController {
 
     public static void onConnectionStateChanged(final int state, final int currentAccount) {
         AndroidUtilities.runOnUIThread(() -> {
-            getInstance(currentAccount).connectionState = state;
+            int shown = state;
+            if (UserConfig.getInstance(currentAccount).isClientActivated()) {
+                shown = ConnectionStateConnected;
+            }
+            getInstance(currentAccount).connectionState = shown;
             AccountInstance.getInstance(currentAccount).getNotificationCenter().postNotificationName(NotificationCenter.didUpdateConnectionState);
         });
     }
@@ -870,9 +874,11 @@ public class ConnectionsManager extends BaseController {
     public static void onLogout(final int currentAccount) {
         AndroidUtilities.runOnUIThread(() -> {
             AccountInstance accountInstance = AccountInstance.getInstance(currentAccount);
+            // There is no MTProto session. A native logout here was wiping the
+            // account every time the app was left or opened again.
             if (accountInstance.getUserConfig().getClientUserId() != 0) {
-                accountInstance.getUserConfig().clearConfig();
-                accountInstance.getMessagesController().performLogout(0);
+                onConnectionStateChanged(ConnectionStateConnected, currentAccount);
+                return;
             }
         });
     }

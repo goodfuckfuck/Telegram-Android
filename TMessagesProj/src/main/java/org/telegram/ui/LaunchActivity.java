@@ -1263,6 +1263,13 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         if (!ApplicationLoader.mainInterfacePaused) {
             ConnectionsManager.getInstance(currentAccount).setAppPaused(false, false);
         }
+        View accountRoot = actionBarLayout != null ? actionBarLayout.getView() : null;
+        if (accountRoot != null) {
+            accountRoot.setAlpha(0f);
+            accountRoot.setScaleX(0.92f);
+            accountRoot.setScaleY(0.92f);
+            accountRoot.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(AndroidUtilities.decelerateInterpolator).start();
+        }
         if (UserConfig.getInstance(account).unacceptedTermsOfService != null) {
             showTosActivity(account, UserConfig.getInstance(account).unacceptedTermsOfService);
         }
