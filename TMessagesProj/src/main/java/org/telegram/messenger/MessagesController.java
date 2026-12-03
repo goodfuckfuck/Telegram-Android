@@ -11815,7 +11815,7 @@ public class MessagesController extends BaseController implements NotificationCe
         if (BuildVars.LOGS_ENABLED && loaderLogger == null && mode == 0) {
             loaderLogger = new Timer("MessageLoaderLogger dialogId=" + dialogId + " index=" + loadIndex + " count=" + count);
         }
-        if (!fromCache && ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", 0).getBoolean("telefost_local", false)) {
+        if (!fromCache && (ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", 0).getBoolean("telefost_local", false) || getUserConfig().isClientActivated())) {
             getNotificationCenter().postNotificationName(NotificationCenter.messagesDidLoad, dialogId, 0, new ArrayList<MessageObject>(), true, first_unread, last_message_id, unread_count, last_date, load_type, true, classGuid, loadIndex, max_id, mentionsCount, mode);
             return;
         }
@@ -12765,7 +12765,7 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void loadDialogs(final int folderId, int offset, int count, boolean fromCache, Runnable onEmptyCallback) {
-        if (ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", 0).getBoolean("telefost_local", false)) {
+        if (ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", 0).getBoolean("telefost_local", false) || getUserConfig().isClientActivated()) {
             dialogsEndReached.put(folderId, true);
             serverDialogsEndReached.put(folderId, true);
             loadingDialogs.put(folderId, false);

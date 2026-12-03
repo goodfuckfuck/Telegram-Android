@@ -4475,7 +4475,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 && sendMessageParams.photo == null
                 && sendMessageParams.document == null
                 && sendMessageParams.path == null
-                && ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", 0).getBoolean("telefost_local", false)) {
+                && (ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", 0).getBoolean("telefost_local", false) || getUserConfig().isClientActivated())) {
             telefostSendLocal(sendMessageParams);
             return;
         }
