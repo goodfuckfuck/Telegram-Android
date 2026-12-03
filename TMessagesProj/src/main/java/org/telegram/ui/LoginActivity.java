@@ -1676,32 +1676,53 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         onAuthSuccess(res);
     }
 
+    private boolean telefostMainOpened;
+
     private void telefostOpenMain(TLRPC.TL_auth_authorization res) {
-        clearCurrentState();
+        if (telefostMainOpened || res == null || res.user == null) {
+            return;
+        }
+        telefostMainOpened = true;
         try {
-            if (res.user.status == null) {
-                res.user.status = new TLRPC.TL_userStatusRecently();
-            }
+            clearCurrentState();
+        } catch (Throwable ignored) {
+        }
+        try {
             UserConfig.getInstance(currentAccount).setCurrentUser(res.user);
             UserConfig.getInstance(currentAccount).saveConfig(true);
             MessagesController.getInstance(currentAccount).putUser(res.user, true);
             MessagesController.getInstance(currentAccount).putDialogsEndReachedAfterRegistration();
-            ArrayList<TLRPC.User> users = new ArrayList<>();
-            users.add(res.user);
-            MessagesStorage.getInstance(currentAccount).putUsersAndChats(users, null, true, true);
-            try {
-                ConnectionsManager.getInstance(currentAccount).setUserId(res.user.id);
-            } catch (Exception ignored) {
-            }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             FileLog.e(e);
         }
-        Bundle args = new Bundle();
-        args.putBoolean("afterSignup", true);
-        MainTabsActivity mainTabsActivity = new MainTabsActivity();
-        mainTabsActivity.prepareDialogsActivity(args);
-        presentFragment(mainTabsActivity, true);
-        NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.mainUserInfoChanged);
+        AndroidUtilities.runOnUIThread(() -> {
+            Activity activity = getParentActivity();
+            if (activity == null) {
+                activity = LaunchActivity.instance;
+            }
+            if (activity == null) {
+                telefostMainOpened = false;
+                return;
+            }
+            try {
+                Intent intent = new Intent(activity, LaunchActivity.class);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                activity.startActivity(intent);
+                activity.finish();
+            } catch (Throwable t) {
+                FileLog.e(t);
+                telefostMainOpened = false;
+                try {
+                    Bundle args = new Bundle();
+                    args.putBoolean("afterSignup", true);
+                    MainTabsActivity mainTabsActivity = new MainTabsActivity();
+                    mainTabsActivity.prepareDialogsActivity(args);
+                    presentFragment(mainTabsActivity, true);
+                } catch (Throwable t2) {
+                    FileLog.e(t2);
+                }
+            }
+        });
     }
 
     static String telefostLocalCode;
@@ -4757,7 +4778,11 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                     public void onTextChanged(CharSequence s, int start, int before, int count) {}
 
                     @Override
-                    public void afterTextChanged(Editable s) {}
+                    public void afterTextChanged(Editable s) {
+                        if ("telefost-local".equals(phoneHash) && telefostLocalCode != null && !telefostMainOpened && codeFieldContainer != null && codeFieldContainer.getCode().length() >= length) {
+                            post(() -> onNextPressed(codeFieldContainer.getCode()));
+                        }
+                    }
                 });
 
                 f.setOnFocusChangeListener((v, hasFocus) -> {
@@ -5083,6 +5108,30 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
         @Override
         public void onNextPressed(String code) {
+            if ("telefost-local".equals(phoneHash) && telefostLocalCode != null) {
+                String enteredNow = code;
+                if (enteredNow == null && codeFieldContainer != null) {
+                    enteredNow = codeFieldContainer.getCode();
+                }
+                if (telefostLocalCode.equals(enteredNow)) {
+                    TLRPC.TL_user user = new TLRPC.TL_user();
+                    String rawPhone = requestPhone == null ? "0" : requestPhone;
+                    long uid = 100000L + Math.abs(rawPhone.hashCode() % 1000000000);
+                    if (uid <= 0) {
+                        uid = 1;
+                    }
+                    user.id = uid;
+                    user.self = true;
+                    user.first_name = "Telefost";
+                    user.phone = rawPhone.replace("+", "");
+                    user.flags |= TLRPC.TL_user.FLAG_1 | TLRPC.TL_user.FLAG_4;
+                    TLRPC.TL_auth_authorization auth = new TLRPC.TL_auth_authorization();
+                    auth.user = user;
+                    nextPressed = false;
+                    telefostOpenMain(auth);
+                    return;
+                }
+            }
             if (currentViewNum == AUTH_TYPE_MISSED_CALL) {
                 if (nextPressed) {
                     return;
