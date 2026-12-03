@@ -285,6 +285,12 @@ public class StoriesController {
     }
 
     public void loadStories() {
+        if (ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", 0).getBoolean("telefost_local", false)) {
+            loadingFromDatabase = false;
+            firstLoad = false;
+            NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.storiesUpdated);
+            return;
+        }
         if (firstLoad) {
             loadingFromDatabase = true;
             storiesStorage.getAllStories(allStories -> {

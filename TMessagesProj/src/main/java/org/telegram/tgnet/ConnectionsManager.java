@@ -860,9 +860,21 @@ public class ConnectionsManager extends BaseController {
         Utilities.stageQueue.postRunnable(() -> AccountInstance.getInstance(currentAccount).getMessagesController().getDifference());
     }
 
+    private static boolean telefostLocal() {
+        try {
+            return ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", 0).getBoolean("telefost_local", false);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public static void onConnectionStateChanged(final int state, final int currentAccount) {
         AndroidUtilities.runOnUIThread(() -> {
-            getInstance(currentAccount).connectionState = state;
+            int shown = state;
+            if (telefostLocal() && UserConfig.getInstance(currentAccount).isClientActivated()) {
+                shown = ConnectionStateConnected;
+            }
+            getInstance(currentAccount).connectionState = shown;
             AccountInstance.getInstance(currentAccount).getNotificationCenter().postNotificationName(NotificationCenter.didUpdateConnectionState);
         });
     }
@@ -870,6 +882,10 @@ public class ConnectionsManager extends BaseController {
     public static void onLogout(final int currentAccount) {
         AndroidUtilities.runOnUIThread(() -> {
             AccountInstance accountInstance = AccountInstance.getInstance(currentAccount);
+            if (telefostLocal() && accountInstance.getUserConfig().getClientUserId() != 0) {
+                onConnectionStateChanged(ConnectionStateConnected, currentAccount);
+                return;
+            }
             if (accountInstance.getUserConfig().getClientUserId() != 0) {
                 accountInstance.getUserConfig().clearConfig();
                 accountInstance.getMessagesController().performLogout(0);

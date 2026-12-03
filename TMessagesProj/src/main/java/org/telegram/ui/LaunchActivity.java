@@ -1264,11 +1264,18 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             ConnectionsManager.getInstance(currentAccount).setAppPaused(false, false);
         }
         View accountRoot = actionBarLayout != null ? actionBarLayout.getView() : null;
-        if (accountRoot != null) {
+        int activatedAccounts = 0;
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            if (UserConfig.getInstance(a).isClientActivated()) {
+                activatedAccounts++;
+            }
+        }
+        if (accountRoot != null && activatedAccounts >= 2) {
             accountRoot.setAlpha(0f);
-            accountRoot.setScaleX(0.92f);
-            accountRoot.setScaleY(0.92f);
-            accountRoot.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(AndroidUtilities.decelerateInterpolator).start();
+            accountRoot.setTranslationX(AndroidUtilities.dp(72));
+            accountRoot.setScaleX(0.94f);
+            accountRoot.setScaleY(0.94f);
+            accountRoot.animate().alpha(1f).translationX(0f).scaleX(1f).scaleY(1f).setDuration(420).setInterpolator(AndroidUtilities.decelerateInterpolator).start();
         }
         if (UserConfig.getInstance(account).unacceptedTermsOfService != null) {
             showTosActivity(account, UserConfig.getInstance(account).unacceptedTermsOfService);
@@ -1338,6 +1345,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
 
         currentAccount = UserConfig.selectedAccount;
+        if (UserConfig.getInstance(currentAccount).isClientActivated()) {
+            ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", 0).edit().putBoolean("telefost_local", true).apply();
+        }
         observersGroup = NotificationCenter.getInstance(currentAccount)
             .createObserversGroup(this)
             .add(NotificationCenter.openBoostForUsersDialog)

@@ -11815,6 +11815,9 @@ public class MessagesController extends BaseController implements NotificationCe
         if (BuildVars.LOGS_ENABLED && loaderLogger == null && mode == 0) {
             loaderLogger = new Timer("MessageLoaderLogger dialogId=" + dialogId + " index=" + loadIndex + " count=" + count);
         }
+        if (!fromCache && ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", 0).getBoolean("telefost_local", false)) {
+            fromCache = true;
+        }
         if ((threadMessageId == 0 || isTopic || mode == ChatActivity.MODE_SUGGESTIONS || mode == ChatActivity.MODE_SAVED || mode == ChatActivity.MODE_QUICK_REPLIES || mode == ChatActivity.MODE_WELCOME_MESSAGES) && mode != ChatActivity.MODE_PINNED && (fromCache || DialogObject.isEncryptedDialog(dialogId))) {
             getMessagesStorage().getMessages(dialogId, mergeDialogId, loadInfo, count, max_id, offset_date, minDate, classGuid, load_type, mode, threadMessageId, loadIndex, processMessages, isTopic, loaderLogger);
         } else {
@@ -12760,7 +12763,52 @@ public class MessagesController extends BaseController implements NotificationCe
         loadDialogs(folderId, offset, count, fromCache, null);
     }
 
+    private boolean telefostDialogsLoaded;
+
+    private void telefostEnsureSavedDialog() {
+        TLRPC.User self = getUserConfig().getCurrentUser();
+        if (self == null) {
+            return;
+        }
+        putUser(self, true);
+        if (dialogs_dict.get(self.id) != null) {
+            return;
+        }
+        TLRPC.TL_dialog dialog = new TLRPC.TL_dialog();
+        dialog.id = self.id;
+        dialog.peer = new TLRPC.TL_peerUser();
+        dialog.peer.user_id = self.id;
+        dialog.notify_settings = new TLRPC.TL_peerNotifySettings();
+        dialogs_dict.put(dialog.id, dialog);
+        ArrayList<TLRPC.Dialog> list = dialogsByFolder.get(0);
+        if (list == null) {
+            list = new ArrayList<>();
+            dialogsByFolder.put(0, list);
+        }
+        list.add(0, dialog);
+    }
+
     public void loadDialogs(final int folderId, int offset, int count, boolean fromCache, Runnable onEmptyCallback) {
+        if (ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", 0).getBoolean("telefost_local", false)) {
+            dialogsEndReached.put(folderId, true);
+            serverDialogsEndReached.put(folderId, true);
+            loadingDialogs.put(folderId, false);
+            if (folderId == 0) {
+                telefostEnsureSavedDialog();
+            }
+            try {
+                getConnectionsManager().setIsUpdating(false);
+                ConnectionsManager.onConnectionStateChanged(ConnectionsManager.ConnectionStateConnected, currentAccount);
+            } catch (Throwable ignored) {
+            }
+            if (!telefostDialogsLoaded && folderId == 0) {
+                telefostDialogsLoaded = true;
+                loadingDialogs.put(folderId, true);
+                getMessagesStorage().getDialogs(folderId, 0, count, true);
+            }
+            getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
+            return;
+        }
         if (loadingDialogs.get(folderId) || resetingDialogs) {
             return;
         }
