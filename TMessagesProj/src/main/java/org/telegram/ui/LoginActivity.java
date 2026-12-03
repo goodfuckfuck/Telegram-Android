@@ -1676,6 +1676,34 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         onAuthSuccess(res);
     }
 
+    private void telefostOpenMain(TLRPC.TL_auth_authorization res) {
+        clearCurrentState();
+        try {
+            if (res.user.status == null) {
+                res.user.status = new TLRPC.TL_userStatusRecently();
+            }
+            UserConfig.getInstance(currentAccount).setCurrentUser(res.user);
+            UserConfig.getInstance(currentAccount).saveConfig(true);
+            MessagesController.getInstance(currentAccount).putUser(res.user, true);
+            MessagesController.getInstance(currentAccount).putDialogsEndReachedAfterRegistration();
+            ArrayList<TLRPC.User> users = new ArrayList<>();
+            users.add(res.user);
+            MessagesStorage.getInstance(currentAccount).putUsersAndChats(users, null, true, true);
+            try {
+                ConnectionsManager.getInstance(currentAccount).setUserId(res.user.id);
+            } catch (Exception ignored) {
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+        Bundle args = new Bundle();
+        args.putBoolean("afterSignup", true);
+        MainTabsActivity mainTabsActivity = new MainTabsActivity();
+        mainTabsActivity.prepareDialogsActivity(args);
+        presentFragment(mainTabsActivity, true);
+        NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.mainUserInfoChanged);
+    }
+
     static String telefostLocalCode;
 
     private static String telefostRequestCode(String phone) {
@@ -4786,7 +4814,11 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                 }
             }
             if ("telefost-local".equals(phoneHash) && telefostLocalCode != null) {
-                confirmTextView.setText("Ваш код: " + telefostLocalCode);
+                String shownNumber = number;
+                if (TextUtils.isEmpty(shownNumber) && requestPhone != null) {
+                    shownNumber = PhoneFormat.getInstance().format("+" + requestPhone);
+                }
+                confirmTextView.setText("Код для " + shownNumber + "\nВаш код: " + telefostLocalCode);
             } else {
                 confirmTextView.setText(str);
             }
@@ -5253,7 +5285,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                             nextPressed = false;
                             destroyTimer();
                             destroyCodeTimer();
-                            animateSuccess(() -> onAuthSuccess(auth));
+                            animateSuccess(() -> telefostOpenMain(auth));
                         } else {
                             nextPressed = false;
                             showDoneButton(false, true);
