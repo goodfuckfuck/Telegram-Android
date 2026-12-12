@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: telefost-api
+    runtime: docker
+    dockerfilePath: ./server/Dockerfile
+    dockerContext: ./server
+    healthCheckPath: /health
+    envVars:
+      - key: SQLITE_PATH
+        value: /tmp/telefost.db
