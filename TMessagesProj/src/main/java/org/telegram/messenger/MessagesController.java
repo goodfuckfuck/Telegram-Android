@@ -12790,6 +12790,15 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public void loadDialogs(final int folderId, int offset, int count, boolean fromCache, Runnable onEmptyCallback) {
         if (ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", 0).getBoolean("telefost_local", false)) {
+            // Telefost local mode: never load old Telegram dialogs from storage.
+            // Clear any residual chats so only the user's own Saved Messages appears.
+            if (folderId == 0 && !telefostDialogsLoaded) {
+                dialogs_dict.clear();
+                allDialogs.clear();
+                dialogsByFolder.clear();
+                dialogMessage.clear();
+                telefostDialogsLoaded = true;
+            }
             dialogsEndReached.put(folderId, true);
             serverDialogsEndReached.put(folderId, true);
             loadingDialogs.put(folderId, false);
@@ -12800,11 +12809,6 @@ public class MessagesController extends BaseController implements NotificationCe
                 getConnectionsManager().setIsUpdating(false);
                 ConnectionsManager.onConnectionStateChanged(ConnectionsManager.ConnectionStateConnected, currentAccount);
             } catch (Throwable ignored) {
-            }
-            if (!telefostDialogsLoaded && folderId == 0) {
-                telefostDialogsLoaded = true;
-                loadingDialogs.put(folderId, true);
-                getMessagesStorage().getDialogs(folderId, 0, count, true);
             }
             getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
             return;
