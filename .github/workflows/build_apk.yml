@@ -3,6 +3,8 @@ name: Build Telefost APK
 on:
   push:
     branches: [ master ]
+    paths-ignore:
+      - 'server/**'
   workflow_dispatch:
 
 permissions:

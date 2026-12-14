@@ -6,6 +6,7 @@ back to SQLite so auth and chats keep working instead of returning 500.
 
 from __future__ import annotations
 
+import hmac
 import logging
 import os
 import re
@@ -16,15 +17,16 @@ import time
 from contextlib import contextmanager
 from typing import Any
 
-from fastapi import FastAPI, Header, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, Header, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 log = logging.getLogger("telefost")
 logging.basicConfig(level=logging.INFO)
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 CODE_TTL = 600
+NUMBER_TTL = 86400
 USER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{4,31}$")
 
 
@@ -184,6 +186,10 @@ class Database:
                     owner BIGINT NOT NULL,
                     updated_at BIGINT NOT NULL
                 )""",
+                """CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                )""",
             ]
         else:
             stmts = [
@@ -217,6 +223,10 @@ class Database:
                     number TEXT PRIMARY KEY,
                     owner INTEGER NOT NULL,
                     updated_at INTEGER NOT NULL
+                )""",
+                """CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
                 )""",
             ]
         with self.connect() as conn:
@@ -548,3 +558,271 @@ def send_chat_message(peer: str, body: SendMessage, authorization: str | None = 
                 )
                 message_id = cur.lastrowid
     return {"id": message_id, "text": body.text, "created_at": created, "peer": other["phone"]}
+
+
+def setting_get(key: str) -> str | None:
+    row = db.one("SELECT value FROM settings WHERE key = ?", (key,))
+    return None if row is None else str(row["value"])
+
+
+def setting_put(key: str, value: str) -> None:
+    sql = (
+        """INSERT INTO settings (key, value) VALUES (?, ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value"""
+        if db.kind == "sqlite"
+        else """INSERT INTO settings (key, value) VALUES (?, ?)
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"""
+    )
+    db.execute(sql, (key, value))
+
+
+def store_code(phone: str, code: str, ttl: int) -> None:
+    expires = now() + ttl
+    sql = (
+        """INSERT INTO auth_codes (phone, code, expires_at) VALUES (?, ?, ?)
+           ON CONFLICT(phone) DO UPDATE SET code = excluded.code, expires_at = excluded.expires_at"""
+        if db.kind == "sqlite"
+        else """INSERT INTO auth_codes (phone, code, expires_at) VALUES (?, ?, ?)
+           ON CONFLICT (phone) DO UPDATE SET code = EXCLUDED.code, expires_at = EXCLUDED.expires_at"""
+    )
+    db.execute(sql, (phone, code, expires))
+
+
+def admin_password() -> str:
+    saved = setting_get("admin_password")
+    if saved:
+        return saved
+    password = os.environ.get("TELEFOST_ADMIN_PASSWORD") or "telefost"
+    setting_put("admin_password", password)
+    return password
+
+
+def admin_ok(request: Request) -> bool:
+    token = request.cookies.get("telefost_admin") or ""
+    saved = setting_get("admin_session") or ""
+    return bool(token) and bool(saved) and hmac.compare_digest(token, saved)
+
+
+def require_admin(request: Request) -> None:
+    if not admin_ok(request):
+        raise HTTPException(status_code=401, detail="Нужен вход в админку")
+
+
+_issue_times: list[float] = []
+
+
+def issue_number() -> dict:
+    moment = time.time()
+    while _issue_times and _issue_times[0] < moment - 60:
+        _issue_times.pop(0)
+    if len(_issue_times) >= 30:
+        raise HTTPException(status_code=429, detail="Слишком часто. Подожди минуту.")
+    for _ in range(30):
+        phone = "+888" + f"{secrets.randbelow(100_000_000):08d}"
+        if db.user_by_phone(phone) or db.one("SELECT number FROM bot_numbers WHERE number = ?", (phone,)):
+            continue
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        sql = (
+            """INSERT INTO bot_numbers (number, owner, updated_at) VALUES (?, 0, ?)
+               ON CONFLICT(number) DO NOTHING"""
+            if db.kind == "sqlite"
+            else """INSERT INTO bot_numbers (number, owner, updated_at) VALUES (?, 0, ?)
+               ON CONFLICT (number) DO NOTHING"""
+        )
+        db.execute(sql, (phone, now()))
+        store_code(phone, code, NUMBER_TTL)
+        _issue_times.append(moment)
+        return {"ok": True, "phone": phone, "code": code, "ttl": NUMBER_TTL, "name": "Telefost"}
+    raise HTTPException(status_code=503, detail="Не удалось выдать номер")
+
+
+def snapshot() -> dict:
+    numbers = db.all(
+        """SELECT b.number, b.updated_at, c.code, c.expires_at,
+                  u.id AS user_id, u.display_name, u.username
+           FROM bot_numbers b
+           LEFT JOIN auth_codes c ON c.phone = b.number
+           LEFT JOIN users u ON u.phone = b.number
+           ORDER BY b.updated_at DESC LIMIT 100"""
+    )
+    users = db.all(
+        """SELECT id, phone, username, display_name, created_at
+           FROM users ORDER BY id DESC LIMIT 100"""
+    )
+    counts = db.one("SELECT COUNT(*) AS users FROM users") or {"users": 0}
+    messages = db.one("SELECT COUNT(*) AS messages FROM messages") or {"messages": 0}
+    return {
+        "name": "Telefost",
+        "users": counts["users"],
+        "messages": messages["messages"],
+        "numbers": numbers,
+        "accounts": [public_user(row) | {"created_at": row["created_at"]} for row in users],
+    }
+
+
+PAGE = """<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Telefost</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.45 system-ui, sans-serif; background: #eef3f8; color: #14202b; }
+  header { background: #168acd; color: white; padding: 18px 20px; }
+  header b { font-size: 22px; }
+  main { max-width: 880px; margin: 0 auto; padding: 20px; }
+  a { color: #168acd; }
+  .card { background: white; border-radius: 16px; padding: 18px; margin: 0 0 14px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  button, .btn { border: 0; background: #168acd; color: white; border-radius: 12px; padding: 12px 16px; font: inherit; cursor: pointer; }
+  input { width: 100%; padding: 12px; border-radius: 12px; border: 1px solid #d5dee7; font: inherit; }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { text-align: left; padding: 8px 6px; border-bottom: 1px solid #eef2f6; font-size: 14px; }
+  .big { font-size: 28px; letter-spacing: .04em; }
+  .muted { color: #5d6d7c; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; }
+</style>
+<header><b>Telefost</b><div>__SUB__</div></header>
+<main>__BODY__</main>
+</html>"""
+
+
+def page(sub: str, body: str) -> HTMLResponse:
+    return HTMLResponse(PAGE.replace("__SUB__", sub).replace("__BODY__", body))
+
+
+@app.get("/", response_model=None)
+def home(request: Request):
+    if "text/html" in request.headers.get("accept", ""):
+        return page(
+            "свой сервер",
+            """<div class="card"><h1>Telefost</h1>
+            <p>Номер для входа выдаёт бот. Админка показывает аккаунты и коды.</p>
+            <div class="row">
+              <a class="btn" href="/bot">Получить номер</a>
+              <a class="btn" href="/admin">Админ-панель</a>
+            </div></div>""",
+        )
+    return {"service": "Telefost", "status": "ok", "version": VERSION}
+
+
+@app.get("/bot", response_class=HTMLResponse)
+def bot_page() -> HTMLResponse:
+    return page(
+        "бот номеров",
+        """<div class="card">
+        <h1>Получить номер</h1>
+        <p class="muted">Нажми кнопку. Номер и код вводишь в приложении Telefost. Код живёт сутки.</p>
+        <button onclick="take()">Получить номер</button>
+        <p id="out" class="big"></p>
+        <p id="code" class="big"></p>
+        </div>
+        <script>
+        async function take() {
+          const r = await fetch('/v1/bot/issue', {method:'POST'});
+          const d = await r.json();
+          if (!r.ok) { document.getElementById('out').textContent = d.detail || 'Ошибка'; return; }
+          document.getElementById('out').textContent = d.phone;
+          document.getElementById('code').textContent = 'Код: ' + d.code;
+        }
+        </script>""",
+    )
+
+
+@app.post("/v1/bot/issue")
+def bot_issue() -> dict:
+    return issue_number()
+
+
+@app.get("/admin", response_class=HTMLResponse)
+def admin_page(request: Request) -> HTMLResponse:
+    if not admin_ok(request):
+        return page(
+            "админ-панель",
+            """<div class="card"><h1>Вход</h1>
+            <form method="post" action="/admin/login">
+            <p><input name="password" type="password" placeholder="Пароль" autofocus></p>
+            <button>Войти</button>
+            <p class="muted">Пока не задан TELEFOST_ADMIN_PASSWORD, пароль: telefost. Смени его после входа.</p>
+            </form></div>""",
+        )
+    return page(
+        "админ-панель",
+        """<div class="card">
+        <div class="row">
+          <button onclick="issue()">Выдать номер</button>
+          <form method="post" action="/admin/logout"><button type="submit">Выйти</button></form>
+        </div>
+        <p id="fresh" class="big"></p>
+        <p>Аккаунтов: <b id="users">…</b> · сообщений: <b id="messages">…</b></p>
+        </div>
+        <div class="card"><h2>Номера</h2><table id="numbers"></table></div>
+        <div class="card"><h2>Аккаунты</h2><table id="accounts"></table></div>
+        <div class="card"><h2>Сменить пароль</h2>
+        <form method="post" action="/admin/password">
+          <p><input name="password" placeholder="Новый пароль" minlength="6"></p>
+          <button>Сохранить</button>
+        </form></div>
+        <script>
+        function esc(s){return (s??'').toString().replace(/[&<>]/g, c => ({'&':'&','<':'<','>':'>'}[c]));}
+        async function load() {
+          const r = await fetch('/admin/api/state');
+          if (r.status === 401) { location.reload(); return; }
+          const d = await r.json();
+          document.getElementById('users').textContent = d.users;
+          document.getElementById('messages').textContent = d.messages;
+          document.getElementById('numbers').innerHTML = '<tr><th>Номер</th><th>Код</th><th>Аккаунт</th></tr>' +
+            d.numbers.map(n => '<tr><td>'+esc(n.number)+'</td><td>'+esc(n.code||'использован')+'</td><td>'+esc(n.display_name||'')+'</td></tr>').join('');
+          document.getElementById('accounts').innerHTML = '<tr><th>Номер</th><th>Имя</th><th>Логин</th></tr>' +
+            d.accounts.map(a => '<tr><td>'+esc(a.phone)+'</td><td>'+esc(a.display_name)+'</td><td>'+esc(a.username)+'</td></tr>').join('');
+        }
+        async function issue() {
+          const r = await fetch('/v1/bot/issue', {method:'POST'});
+          const d = await r.json();
+          document.getElementById('fresh').textContent = r.ok ? (d.phone + '  код ' + d.code) : (d.detail||'Ошибка');
+          load();
+        }
+        load();
+        </script>""",
+    )
+
+
+@app.post("/admin/login")
+async def admin_login(request: Request) -> Response:
+    from urllib.parse import parse_qs
+    raw = (await request.body()).decode()
+    password = parse_qs(raw).get("password", [""])[0]
+    if not hmac.compare_digest(password, admin_password()):
+        return HTMLResponse("Неверный пароль. <a href='/admin'>Назад</a>", status_code=401)
+    token = secrets.token_urlsafe(24)
+    setting_put("admin_session", token)
+    response = Response(status_code=303, headers={"Location": "/admin"})
+    response.set_cookie("telefost_admin", token, httponly=True, samesite="lax", max_age=60 * 60 * 24 * 14)
+    return response
+
+
+@app.post("/admin/logout")
+def admin_logout() -> Response:
+    setting_put("admin_session", "")
+    response = Response(status_code=303, headers={"Location": "/admin"})
+    response.delete_cookie("telefost_admin")
+    return response
+
+
+@app.post("/admin/password")
+async def admin_password_change(request: Request) -> Response:
+    require_admin(request)
+    from urllib.parse import parse_qs
+    raw = (await request.body()).decode()
+    password = parse_qs(raw).get("password", [""])[0]
+    if len(password) < 6:
+        raise HTTPException(status_code=422, detail="Пароль короче 6 символов")
+    setting_put("admin_password", password)
+    return Response(status_code=303, headers={"Location": "/admin"})
+
+
+@app.get("/admin/api/state")
+def admin_state(request: Request) -> dict:
+    require_admin(request)
+    return snapshot()
+
